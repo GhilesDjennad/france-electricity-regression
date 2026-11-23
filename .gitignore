@@ -1,0 +1,17 @@
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Tests
+.pytest_cache/
+
+# Environment variables
+.env
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
