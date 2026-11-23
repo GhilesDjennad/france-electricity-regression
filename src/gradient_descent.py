@@ -1,3 +1,5 @@
+import matplotlib.pyplot as plt
+
 temperatures = [-2, 2, 6, 10, 14]
 consumptions = [88, 80, 71, 62, 55]
 
@@ -25,6 +27,18 @@ def train(x_values, y_true, a, b, lr_a, lr_b, n_steps):
         a, b = gradient_step(x_values, y_true, a, b, lr_a, lr_b)
     return a, b
 
+def plot_model(x_values, y_true, a, b):
+    predictions = predict(x_values, a, b)                                  
+    plt.scatter(x_values, y_true, color="black", label="Real data")          
+    plt.plot(x_values, predictions, color="tab:blue",
+             label=f"Model: y = {a:.2f}·x + {b:.2f}")                        
+    plt.title("France electricity consumption vs temperature")
+    plt.xlabel("Temperature (°C)")
+    plt.ylabel("Consumption (GW)")
+    plt.legend()
+    plt.grid(alpha=0.3)                                                      
+    plt.show()
+
 if __name__ == "__main__":
     a, b = train(x_values = temperatures,
                  y_true = consumptions,
@@ -35,3 +49,4 @@ if __name__ == "__main__":
                  n_steps = 1000
                  )
     print(f"a = {a:.4f}, b = {b:.4f}")
+    plot_model(temperatures, consumptions, a, b)
