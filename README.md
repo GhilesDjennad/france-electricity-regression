@@ -1,17 +1,18 @@
 # France Electricity Regression
 
-Predicting France's daily electricity consumption from temperature, with a linear regression written **from scratch** (gradient descent in pure Python, then NumPy) and tested on real data from RTE.
+Predicting France's daily electricity consumption from temperature and the day of the week, with linear regression written **from scratch** (gradient descent in pure Python, then NumPy) and tested on real data from RTE.
 
 ## Key result
 
-On days the model had never seen (January 2025 - September 2026), a **two-piece linear model** reduces the prediction error by **38%** compared to a single straight line:
+On days the model had never seen (January 2025 – September 2026), the final model **halves the prediction error** compared to a single straight line:
 
-| Model | RMSE on test days |
+| Model | RMSE on all test days |
 |---|---|
 | One straight line for the whole year | 6.26 GW |
-| **Two-piece model** (heating line below 15 °C, flat level above) | **3.86 GW** |
+| Two-piece model (heating line below 15 °C, flat level above) | 3.86 GW |
+| **Two-piece model + weekend** | **3.10 GW** |
 
-![Two-piece model vs one line](docs/images/two_piece_model.png)
+![Final model: temperature + weekend](docs/images/final_model.png)
 
 ## Motivation
 
@@ -20,7 +21,8 @@ This is a learning project. The goal was not to call a library, but to understan
 - what a cost function is (MSE) and why errors are squared,
 - how gradient descent finds the best parameters step by step,
 - why the learning rate matters,
-- how to evaluate a model honestly on data it has never seen.
+- how to evaluate a model honestly on data it has never seen,
+- how a model with several inputs works (multiple linear regression).
 
 Everything is implemented by hand first, then checked against scikit-learn.
 
@@ -28,8 +30,8 @@ Everything is implemented by hand first, then checked against scikit-learn.
 
 | Data | Source | Period used |
 |---|---|---|
-| Electricity consumption (MW, every 30 min, mainland France excluding Corsica) | [Consommation quotidienne brute](https://www.data.gouv.fr/datasets/consommation-quotidienne-brute) - RTE, via Open Data Réseaux Énergies (ODRÉ) | 2018-01-01 → 2026-09-30 |
-| Daily min / max / mean temperature per *département* | [Température quotidienne départementale](https://www.data.gouv.fr/datasets/5eb236728ad018f2f0fe1b9e) - data.gouv.fr | 2018-01-01 → 2026-09-30 |
+| Electricity consumption (MW, every 30 min, mainland France excluding Corsica) | [Consommation quotidienne brute](https://www.data.gouv.fr/datasets/consommation-quotidienne-brute) – RTE, via Open Data Réseaux Énergies (ODRÉ) | 2018-01-01 → 2026-09-30 |
+| Daily min / max / mean temperature per *département* | [Température quotidienne départementale](https://www.data.gouv.fr/datasets/5eb236728ad018f2f0fe1b9e) – data.gouv.fr | 2018-01-01 → 2026-09-30 |
 
 Preparation (`src/prepare_data.py`):
 
@@ -76,30 +78,66 @@ Reason: the gradient for `a` is `mean(errors × x)`. With a full year of tempera
 
 Days that follow each other are very similar, so a random split would leak information. The data is split **by date**:
 
-- **train**: 2018 - 2024 (2,557 days)
-- **test**: 2025 - September 2026 (638 days), only used for the final evaluation.
+- **train**: 2018 – 2024 (2,557 days)
+- **test**: 2025 – September 2026 (638 days), only used for the final evaluation.
 
-### 5. Models compared
+### 5. Two-piece model
+
+Since a straight line only works on cold days, the model is split at 15 °C:
+
+- **below 15 °C**: a line learned on cold days only,
+- **15 °C and above**: a flat level, equal to the mean consumption of warm training days (the best flat line for the MSE is the mean).
+
+![Two-piece model vs one line](docs/images/two_piece_model.png)
+
+The two pieces were trained **separately**, yet they meet almost exactly at 15 °C (44.0 GW vs 43.5 GW), which confirms the threshold.
+
+### 6. Adding a second input: the weekend
+
+For the same temperature, consumption still varies by several GW. Part of it comes from weekends, when offices, factories and schools are closed. The cold-day model becomes a **multiple linear regression**:
+
+```
+consumption = a1 × temperature + a2 × is_weekend + b       (is_weekend = 1 on Saturday/Sunday, 0 otherwise)
+```
+
+Gradient descent works the same way: each parameter is updated with **its own input**.
+
+```
+a1 ← a1 + lr × mean(errors × temperature)
+a2 ← a2 + lr × mean(errors × is_weekend)
+b  ← b  + lr × mean(errors)
+```
+
+Learned on cold training days: `a1 = −2.27`, `a2 = −6.02`, `b = 79.61`.
+At the same temperature, France consumes about **6 GW less on weekends**.
+
+For warm days, the flat level is split in two: **45.14 GW** on weekdays and **39.58 GW** on weekends. The weekend effect learned separately in summer (−5.6 GW) is very close to the winter one (−6.0 GW).
+
+### 7. Models compared
 
 | Model | Parameters learned on train | RMSE train | RMSE test |
 |---|---|---|---|
 | One line, all days | a = −1.38, b = 70.30 | 5.66 GW | 6.26 GW |
-| One line, cold days only (< 15 °C) | a = −2.25, b = 77.73 | 4.87 GW | 4.27 GW |
-| **Two-piece**: cold line below 15 °C, flat level above | cold line above + level = 43.52 GW | - | **3.86 GW** |
+| One line, cold days only (< 15 °C) | a = −2.25, b = 77.73 | 4.87 GW * | 4.27 GW * |
+| Cold days + weekend | a1 = −2.27, a2 = −6.02, b = 79.61 | 4.05 GW * | 3.57 GW * |
+| Two-piece | cold line + warm level 43.52 GW | – | 3.86 GW |
+| **Two-piece + weekend (final)** | cold days + weekend model, warm levels 45.14 / 39.58 GW | – | **3.10 GW** |
 
-The "cold days" RMSEs are computed on cold days only; the other two models are evaluated on **all** test days.
+\* computed on cold days only. The other models are evaluated on **all** days.
 
 Observations:
 
-- **Train and test errors are close** for every model: with only 2 parameters, the models cannot memorise the training days, so they generalise well (no overfitting).
+- **Train and test errors are close** for every model: with only a few parameters, the models cannot memorise the training days, so they generalise well (no overfitting).
 - On cold days, consumption increases by about **2.25 GW for each degree lost**, much more than the 1.38 GW suggested by the single line.
-- The two pieces were trained **separately**, yet they meet almost exactly at 15 °C (44.0 GW vs 43.5 GW), which confirms the threshold.
+- Adding the weekend barely changes the temperature effect (−2.25 → −2.27): weekends happen in winter and summer alike, so the two inputs are independent.
+- The error was halved **without any complex model**: only lines and averages, chosen to match the shape of the data.
 
 ## Limitations and next steps
 
-- **Air conditioning**: above ~22 °C, the flat level underestimates consumption. A third piece could model it.
+- **Public holidays**: some weekdays (Christmas week, 1 January, 1 May…) behave like Sundays and sit far below the weekday curve. A third input `is_holiday` is the natural next step.
+- **Air conditioning**: above ~22 °C, consumption rises again while the model stays flat. A third piece could model it.
 - **Smooth transition**: the real curve is rounded between 15 and 20 °C, not a sharp angle.
-- **Other factors**: for the same temperature, consumption varies by several GW (weekends, holidays, 2020 lockdown, 2022 energy-saving period). Adding the **day of the week** as a second input (multiple linear regression) is the next step.
+- **Unusual periods**: the 2020 lockdown and the 2022 energy-saving period do not follow the usual behaviour.
 - **National temperature**: it is a simple average of *départements*, not weighted by population.
 
 ## Project structure
@@ -116,7 +154,8 @@ france-electricity-regression/
 │   ├── gradient_descent_numpy.py   # same algorithm with NumPy
 │   ├── compare_sklearn.py          # comparison with scikit-learn
 │   ├── prepare_data.py             # cleaning and merging the raw data
-│   └── train_real_data.py          # train/test split, models and evaluation
+│   ├── train_real_data.py          # train/test split, one-line and two-piece models
+│   └── train_weekend.py            # multiple regression with the weekend + final model
 ├── tests/
 │   └── test_gradient_descent.py
 ├── pytest.ini
@@ -146,7 +185,8 @@ pip install -r requirements.txt
 python src/gradient_descent.py        # toy example, pure Python
 python src/compare_sklearn.py         # toy example vs scikit-learn
 python src/prepare_data.py            # builds data/processed/daily.csv
-python src/train_real_data.py         # trains and evaluates the models
+python src/train_real_data.py         # one-line and two-piece models
+python src/train_weekend.py           # weekend model and final model
 
 # 5. Run the tests
 pytest
@@ -154,4 +194,4 @@ pytest
 
 ## Author
 
-Ghiles Djennad - [GitHub](https://github.com/GhilesDjennad)
+Ghiles Djennad – [GitHub](https://github.com/GhilesDjennad)
